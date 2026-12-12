@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="format-detection" content="telephone=no">
+<title>Cachy Remote</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #000; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+  #screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #000; }
+  #screen > div { width: 100% !important; height: 100% !important; }
+  canvas { display: block; touch-action: none; outline: none; }
+  #overlay {
+    position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; gap: 12px;
+    align-items: center; justify-content: center; padding: 28px; text-align: center;
+    color: #b9c6d8; background: #000;
+    font: 14px -apple-system, system-ui, sans-serif;
+  }
+  #overlay.hidden { display: none; }
+  #overlay .spinner {
+    width: 30px; height: 30px; border-radius: 50%;
+    border: 2px solid #263140; border-top-color: #4fd1c5;
+    animation: spin .9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #overlay-text { font-weight: 600; letter-spacing: .2px; }
+  #overlay-hint { max-width: 300px; font-size: 12px; line-height: 1.45; color: #6f8097; word-break: break-all; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<div id="overlay">
+  <div class="spinner"></div>
+  <div id="overlay-text">Conectando…</div>
+  <div id="overlay-hint"></div>
+</div>
+<script type="module">
+/*__NOVNC_BUNDLE__*/
+
+(() => {
+  const RFB = window.RFB;
+  const screenEl = document.getElementById('screen');
+  const overlay = document.getElementById('overlay');
+  const overlayText = document.getElementById('overlay-text');
+  const overlayHint = document.getElementById('overlay-hint');
+
+  let rfb = null;
+
+  function post(payload) {
+    try { window.webkit.messageHandlers.cr.postMessage(payload); } catch (e) {}
+  }
+
+  function showOverlay(text, hint, spinning) {
+    overlay.classList.remove('hidden');
+    overlayText.textContent = text || '';
+    overlayHint.textContent = hint || '';
+    const sp = overlay.querySelector('.spinner');
+    if (sp) sp.style.display = spinning === false ? 'none' : 'block';
+  }
+
+  function hideOverlay() { overlay.classList.add('hidden'); }
+  function status(state, detail) { post({ type: 'status', state: state, detail: detail || '' }); }
+
+  const MODS = {
+    ctrl:  [0xffe3, 'ControlLeft'],
+    alt:   [0xffe9, 'AltLeft'],
+    shift: [0xffe1, 'ShiftLeft'],
+    super: [0xffeb, 'MetaLeft']
+  };
+
+  function sendKey(keysym, code, down) {
+    if (!rfb) return;
+    rfb.sendKey(keysym, code || '', !!down);
+  }
+
+  window.CR = {
+    connect(opts) {
+      // Drop any previous session first. Old event handlers check the
+      // identity of `rfb` so a late disconnect event cannot clobber a
+      // newer connection.
+      const old = rfb;
+      rfb = null;
+      if (old) { try { old.disconnect(); } catch (e) {} }
+
+      screenEl.innerHTML = '';
+      const canvas = document.createElement('canvas');
+      canvas.id = 'vnc-canvas';
+      canvas.tabIndex = 0;
+      screenEl.appendChild(canvas);
+
+      showOverlay('Conectando…', opts.url || '', true);
+      status('connecting');
+
+      let conn;
+      try {
+        conn = new RFB(canvas, opts.url, {
+          credentials: opts.password ? { password: opts.password } : undefined,
+          shared: true
+        });
+      } catch (e) {
+        const msg = String((e && e.message) ? e.message : e);
+        showOverlay('Falha ao conectar', msg, false);
+        status('failed', msg);
+        return;
+      }
+
+      rfb = conn;
+      conn.background = '#000';
+      conn.viewOnly = !!opts.viewOnly;
+      conn.scaleViewport = opts.scale !== false;
+      conn.resizeSession = !!opts.resize;
+      conn.qualityLevel = (typeof opts.quality === 'number') ? opts.quality : 6;
+      conn.compressionLevel = (typeof opts.compression === 'number') ? opts.compression : 2;
+      conn.clipViewport = false;
+      conn.dragViewport = false;
+      conn.showDotCursor = true;
+      conn.focusOnClick = true;
+
+      conn.addEventListener('connect', () => {
+        if (rfb !== conn) return;
+        hideOverlay();
+        status('connected');
+        setTimeout(() => { try { canvas.focus(); } catch (e) {} }, 60);
+      });
+
+      conn.addEventListener('disconnect', (e) => {
+        if (rfb !== conn) return;
+        const clean = !!(e && e.detail && e.detail.clean);
+        rfb = null;
+        if (clean) {
+          showOverlay('Desconectado', '', false);
+          status('disconnected');
+        } else {
+          showOverlay('Conexão perdida', 'Confira se o PC está ligado e se o serviço websockify está ativo.', false);
+          status('failed', 'Conexão perdida');
+        }
+      });
+
+      conn.addEventListener('credentialsrequired', () => {
+        if (rfb !== conn) return;
+        if (opts.password) {
+          try { conn.sendCredentials({ password: opts.password }); } catch (e) {}
+        } else {
+          showOverlay('Senha necessária', 'Configure a senha VNC no Cachy Remote.', false);
+          status('failed', 'Senha necessária');
+        }
+      });
+
+      conn.addEventListener('securityfailure', (e) => {
+        if (rfb !== conn) return;
+        const reason = (e && e.detail && e.detail.reason) ? e.detail.reason : 'falha de autenticação';
+        showOverlay('Falha de segurança', reason, false);
+        status('failed', reason);
+      });
+
+      conn.addEventListener('clipboard', (e) => {
+        const text = (e && e.detail && e.detail.text) ? e.detail.text : '';
+        if (text) post({ type: 'clipboard', text: text });
+      });
+
+      conn.addEventListener('bell', () => post({ type: 'bell' }));
+    },
+
+    disconnect() {
+      const old = rfb;
+      rfb = null;
+      if (old) { try { old.disconnect(); } catch (e) {} }
+    },
+
+    sendKey(keysym, code, down) { sendKey(keysym, code, down); },
+
+    combo(mods, keysym, code) {
+      if (!rfb) return;
+      const list = (mods || []).map((m) => MODS[m]).filter(Boolean);
+      for (const m of list) rfb.sendKey(m[0], m[1], true);
+      rfb.sendKey(keysym, code || '', true);
+      rfb.sendKey(keysym, code || '', false);
+      for (let i = list.length - 1; i >= 0; i--) {
+        rfb.sendKey(list[i][0], list[i][1], false);
+      }
+    },
+
+    releaseAll() {
+      if (!rfb) return;
+      for (const k of Object.keys(MODS)) {
+        const m = MODS[k];
+        rfb.sendKey(m[0], m[1], false);
+      }
+    },
+
+    typeText(text) {
+      if (!rfb || !text) return;
+      for (const ch of Array.from(text)) {
+        const cp = ch.codePointAt(0);
+        let ks = 0;
+        let code = '';
+        if (ch === '\n' || ch === '\r') { ks = 0xff0d; code = 'Enter'; }
+        else if (ch === '\t') { ks = 0xff09; code = 'Tab'; }
+        else if (ch === '\b') { ks = 0xff08; code = 'Backspace'; }
+        else if (cp >= 0x20 && cp <= 0x7e) { ks = cp; }
+        else { ks = 0x01000000 | cp; }
+        rfb.sendKey(ks, code, true);
+        rfb.sendKey(ks, code, false);
+      }
+    },
+
+    setClipboard(text) {
+      if (!rfb) return;
+      try { rfb.clipboardPasteFrom(text || ''); } catch (e) {}
+    },
+
+    setViewOnly(v) { if (rfb) rfb.viewOnly = !!v; },
+    setQuality(q, c) {
+      if (!rfb) return;
+      if (typeof q === 'number') rfb.qualityLevel = q;
+      if (typeof c === 'number') rfb.compressionLevel = c;
+    },
+    setScale(v) { if (rfb) rfb.scaleViewport = !!v; },
+    ctrlAltDel() { if (rfb) rfb.sendCtrlAltDel(); }
+  };
+
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>

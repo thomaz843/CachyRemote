@@ -1,0 +1,21 @@
+# macOS / Xcode
+build/
+dist/
+build.log
+DerivedData/
+*.xcuserstate
+xcuserdata/
+CachyRemote.xcodeproj/
+
+# Node / web bundle
+web/node_modules/
+web/.build/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editores
+.DS_Store
+.idea/
+.vscode/

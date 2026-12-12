@@ -1,0 +1,14 @@
+{
+  "name": "cachy-remote-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build-web.mjs"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

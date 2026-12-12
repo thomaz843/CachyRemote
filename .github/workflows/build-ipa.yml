@@ -1,0 +1,56 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build CachyRemote
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build unsigned IPA
+        run: |
+          chmod +x build.sh pc-agent/setup.sh pc-agent/uninstall.sh
+          ./build.sh
+
+      - name: Inspect IPA
+        run: |
+          ls -lh dist/
+          unzip -l dist/CachyRemote-unsigned.ipa | head -40
+          test -f dist/CachyRemote-unsigned.ipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CachyRemote-unsigned-ipa
+          path: dist/CachyRemote-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CachyRemote-build-log
+          path: |
+            build.log
+            build/**/*.xcactivitylog
+          if-no-files-found: ignore
+          retention-days: 7
